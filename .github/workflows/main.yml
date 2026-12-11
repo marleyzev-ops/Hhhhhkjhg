@@ -1,0 +1,62 @@
+name: Build jar
+
+# Runs on every push to any branch, and from the "Run workflow" button (Actions tab).
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # lets the workflow attach the jar to a GitHub Release
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+      # Works with the unzipped project (build.gradle in the repo root) OR with the project .zip uploaded as-is.
+      - name: Locate the project
+        id: find
+        shell: bash
+        run: |
+          set -e
+          if [ -f build.gradle ]; then
+            dir="."
+          else
+            zip_file="$(ls ./*.zip 2>/dev/null | head -n 1 || true)"
+            if [ -z "$zip_file" ]; then
+              echo "::error::No build.gradle and no .zip found in the repo root. Upload the project zip (or the unzipped project) first."
+              exit 1
+            fi
+            echo "Unpacking $zip_file"
+            mkdir -p _project
+            unzip -q -o "$zip_file" -d _project
+            gradle_file="$(find _project -name build.gradle | head -n 1)"
+            if [ -z "$gradle_file" ]; then
+              echo "::error::The zip does not contain a build.gradle."
+              exit 1
+            fi
+            dir="$(dirname "$gradle_file")"
+          fi
+          echo "Project folder: $dir"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # ForgeGradle 6 needs Gradle 8.x (not 9), so we install 8.8 here instead of relying on a wrapper.
+      - name: Set up Gradle 8.8
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+      - name: Build the mod (first run takes about 10 minutes)
+        working-directory: ${{ steps.find.outputs.dir }}
+        run: gradle build --no-daemon --stacktrace
+      - name: Upload the jar as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: giant-mantis-jar
+          path: ${{ steps.find.outputs.dir }}/build/libs/*.jar
+          if-no-files-found: error
